@@ -1,0 +1,129 @@
+name: Test release
+
+# Builds the installers on macOS, Windows and Linux, runs the self-test on each
+# packaged app and puts the installers that passed into a draft release.
+# A draft is only visible to people with write access to the repository; it
+# becomes public only when someone publishes it on GitHub.
+#
+# Started by hand: Actions -> Test release -> Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 0.1.0-test.1'
+        required: true
+        default: '0.1.0-test.1'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-latest
+            target: --mac
+            run: desktop/dist/mac-arm64/LocalRedact.app/Contents/MacOS/LocalRedact --smoke
+            installer: desktop/dist/LocalRedact-*.dmg
+          - os: windows-latest
+            target: --win
+            run: desktop/dist/win-unpacked/LocalRedact.exe --smoke
+            installer: desktop/dist/LocalRedact-*.exe
+          - os: ubuntu-latest
+            target: --linux
+            run: xvfb-run -a desktop/dist/linux-unpacked/localredact --smoke --no-sandbox
+            installer: desktop/dist/LocalRedact-*.AppImage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      npm_config_onnxruntime_node_install_cuda: skip
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      LOCALREDACT_DOCX_ENGINE: builtin
+      LOCALREDACT_SMOKE_DOCX: ${{ github.workspace }}/smoke.docx
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "Not a version number: $VERSION" >&2
+            exit 1
+          fi
+      - name: Create test DOCX
+        run: python desktop/spikes/docx/make_docx.py smoke.docx
+      - name: Install web app dependencies
+        run: npm ci
+      - name: Install desktop dependencies
+        run: npm ci
+        working-directory: desktop
+      - name: Check the redacted export
+        run: npm test
+      - name: Check server network guard
+        run: npm run test:network-guard
+        working-directory: desktop
+      - name: Restore NER model
+        uses: actions/cache@v4
+        with:
+          path: desktop/models
+          key: ner-model-${{ hashFiles('desktop/fetch-models.mjs') }}
+      - name: Fetch NER model
+        run: npm run fetch:models
+        working-directory: desktop
+      - name: Build server
+        run: npm run build:server
+        working-directory: desktop
+      - name: Build installer
+        shell: bash
+        working-directory: desktop
+        env:
+          VERSION: ${{ inputs.version }}
+        run: npx electron-builder ${{ matrix.target }} --publish never -c.extraMetadata.version="$VERSION"
+      - name: Self-test packaged app
+        shell: bash
+        run: ${{ matrix.run }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.os }}
+          path: ${{ matrix.installer }}
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - name: Checksums
+        working-directory: installers
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create draft release
+        # The tag does not start with "v", which would start the Docker workflow
+        # once the release is published.
+        run: |
+          sed "s/@VERSION@/$VERSION/g" .github/release-notes.md > notes.md
+          gh release create "testversion-$VERSION" installers/* \
+            --draft --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "LocalRedact $VERSION (Testversion)" \
+            --notes-file notes.md

@@ -42,6 +42,8 @@ npm run pack           # packages it into desktop/dist
 
 Configuration is read from environment variables; `.env.example` lists them. The desktop app sets what it needs itself.
 
+Installers for macOS (Apple Silicon), Windows and Linux are built by the **Test release** workflow (Actions → Test release → Run workflow). It runs the self-test on each packaged app and puts the installers that passed into a draft release, which stays private until someone publishes it. The installers are not signed with a developer certificate yet.
+
 All icons are generated from one drawing, `desktop/icons/source.svg` (the "lock-keyhole" icon from [Lucide](https://lucide.dev), ISC licence). After changing it, run `desktop/node_modules/.bin/electron desktop/icons/render-source.js` and then `python3 desktop/icons/make-icons.py` (needs Pillow, and macOS for the `.icns` file), and commit the results.
 
 ## How the offline guarantee is enforced

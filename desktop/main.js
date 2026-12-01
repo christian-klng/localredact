@@ -18,6 +18,21 @@ const LOCALES = ['en', 'de', 'fr', 'es', 'ru', 'ar', 'zh']
 // a packaged build without a person looking at it.
 const SMOKE = process.env.LOCALREDACT_SMOKE === '1' || process.argv.includes('--smoke')
 
+// The self-test gets a data folder of its own: it must neither see nor change
+// what someone has stored in the app, nor leave its test documents behind
+// there. The folder is removed again when the test ends.
+const smokeDataDir = SMOKE ? fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'localredact-selftest-')) : null
+if (smokeDataDir) app.setPath('userData', smokeDataDir)
+
+function exitApp(code) {
+  app.isQuitting = true
+  server?.kill()
+  if (smokeDataDir) {
+    try { fs.rmSync(smokeDataDir, { recursive: true, force: true }) } catch { /* still in use; the system cleans up */ }
+  }
+  app.exit(code)
+}
+
 const serverDir = app.isPackaged
   ? path.join(process.resourcesPath, 'server')
   : path.join(__dirname, '..', '.next', 'standalone')
@@ -327,17 +342,10 @@ if (!app.requestSingleInstanceLock()) {
     try {
       const origin = await startServer()
       const win = await createWindow(origin)
-      if (SMOKE) {
-        const ok = await smokeTest(win, origin)
-        app.isQuitting = true
-        server?.kill()
-        app.exit(ok ? 0 : 1)
-      }
+      if (SMOKE) exitApp((await smokeTest(win, origin)) ? 0 : 1)
     } catch (err) {
       console.error(err)
-      app.isQuitting = true
-      server?.kill()
-      app.exit(1)
+      exitApp(1)
     }
   })
 }

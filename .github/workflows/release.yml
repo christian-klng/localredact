@@ -20,12 +20,12 @@ permissions:
 jobs:
   build:
     strategy:
-      fail-fast: true
+      # One system not getting a runner must not stop the others: GitHub's
+      # macOS arm64 runners are sometimes not available at all.
+      fail-fast: false
       matrix:
         include:
-          # A named image rather than macos-latest: jobs for macos-latest were
-          # repeatedly cancelled after 15 minutes without getting a runner.
-          - os: macos-15
+          - os: macos-latest
             target: --mac
             run: desktop/dist/mac-arm64/LocalRedact.app/Contents/MacOS/LocalRedact --smoke
             installer: desktop/dist/LocalRedact-*.dmg
@@ -104,6 +104,10 @@ jobs:
 
   release:
     needs: build
+    # Also when a build was cancelled or failed: the draft then carries the
+    # installers that were built and passed their self-test, and its notes say
+    # which are missing. A missing one can be built elsewhere and attached.
+    if: ${{ always() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -118,12 +122,23 @@ jobs:
           merge-multiple: true
       - name: Checksums
         working-directory: installers
-        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: |
+          shopt -s nullglob
+          files=(*.dmg *.exe *.AppImage)
+          if [ ${#files[@]} -eq 0 ]; then echo "No installer passed its self-test." >&2; exit 1; fi
+          sha256sum "${files[@]}" > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Create draft release
         # The tag does not start with "v", which would start the Docker workflow
         # once the release is published.
         run: |
           sed "s/@VERSION@/$VERSION/g" .github/release-notes.md > notes.md
+          missing=()
+          ls installers/*.dmg >/dev/null 2>&1 || missing+=("macOS")
+          ls installers/*.exe >/dev/null 2>&1 || missing+=("Windows")
+          ls installers/*.AppImage >/dev/null 2>&1 || missing+=("Linux")
+          if [ ${#missing[@]} -gt 0 ]; then
+            printf '> **Noch nicht enthalten:** %s. Der Installer wird nachgereicht.\n\n' "$(IFS=,; echo "${missing[*]}" | sed 's/,/, /g')" | cat - notes.md > notes.tmp && mv notes.tmp notes.md
+          fi
           gh release create "testversion-$VERSION" installers/* \
             --draft --prerelease \
             --target "$GITHUB_SHA" \

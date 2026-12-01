@@ -6,6 +6,9 @@ Desktop app for redacting sensitive data in PDF and DOCX files. Everything runs 
 
 LocalRedact is a fork of [EasyRedact](https://github.com/datenlabor-bmz/easy-redact) and is under development. [PLAN.md](PLAN.md) holds the roadmap, the decisions taken so far and what is still open.
 
+<img width="705" height="489" alt="image" src="https://github.com/user-attachments/assets/e70d29f2-e98a-474c-adb8-a5baa12418fd" />
+
+
 ## What it does
 
 - **Finds personal data** with a bundled model ([OpenAI Privacy Filter](https://huggingface.co/openai/privacy-filter), Apache-2.0) and with patterns for phone numbers, e-mail addresses, IBANs, dates and identifiers. The model runs on the graphics card where one is usable and on the processor otherwise.

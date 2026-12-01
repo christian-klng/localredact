@@ -23,7 +23,9 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - os: macos-latest
+          # A named image rather than macos-latest: jobs for macos-latest were
+          # repeatedly cancelled after 15 minutes without getting a runner.
+          - os: macos-15
             target: --mac
             run: desktop/dist/mac-arm64/LocalRedact.app/Contents/MacOS/LocalRedact --smoke
             installer: desktop/dist/LocalRedact-*.dmg
